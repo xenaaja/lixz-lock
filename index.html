@@ -1,0 +1,229 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>System Locked</title>
+    <style>
+        html, body {
+            margin: 0; padding: 0; width: 100%; height: 100%;
+            overflow: hidden; position: fixed; top: 0; left: 0;
+            touch-action: none; overscroll-behavior: none;
+            background-color: #000; color: white;
+            font-family: 'Courier New', Courier, monospace;
+            user-select: none; -webkit-user-select: none;
+        }
+
+        .flash-layer {
+            position: absolute; top: 0; left: 0; width: 100%; height: 100%;
+            background-color: red; z-index: 1;
+            animation: flashAnim 0.08s infinite alternate;
+            pointer-events: none;
+        }
+        @keyframes flashAnim { 0% { opacity: 0; } 100% { opacity: 0.6; } }
+
+        .lock-container {
+            position: relative; z-index: 10; display: flex; flex-direction: column;
+            align-items: center; justify-content: center; height: 100vh; width: 100vw; padding: 20px;
+        }
+
+        .skull { font-size: 60px; margin-bottom: 10px; filter: drop-shadow(0 0 15px red); }
+        h1 { font-size: 20px; color: #ff3333; letter-spacing: 3px; margin-bottom: 5px; text-shadow: 0 0 10px red; }
+        .subtitle { font-size: 12px; color: #fff; margin-bottom: 20px; text-transform: uppercase; text-shadow: 0 0 5px red; }
+        
+        .pin-display {
+            width: 100%; max-width: 300px; height: 50px; border: 2px solid #ff4d4d; border-radius: 8px;
+            background-color: rgba(0, 0, 0, 0.8); display: flex; justify-content: center; align-items: center;
+            margin-bottom: 20px; box-shadow: 0 0 10px #ff4d4d; font-size: 30px; letter-spacing: 10px;
+        }
+
+        .keypad { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; width: 100%; max-width: 300px; margin-bottom: 20px; }
+        .btn-key { background-color: rgba(30, 0, 0, 0.9); border: 2px solid #ff4d4d; border-radius: 8px; color: white; font-size: 20px; font-weight: bold; padding: 15px 0; cursor: pointer; box-shadow: 0 0 5px #ff4d4d; }
+        .btn-key:active { background-color: #ff4d4d; color: black; }
+        
+        .btn-enter { 
+            width: 100%; max-width: 300px; height: 40px; background-color: #ff4d4d; 
+            border: none; border-radius: 8px; box-shadow: 0 0 15px #ff4d4d; color: white; 
+            font-weight: bold; font-size: 16px; cursor: pointer; display: none; margin-top: 10px;
+        }
+        audio { display: none; }
+
+        #tapToStart {
+            position: fixed; top: 0; left: 0; width: 100%; height: 100%;
+            background: rgba(0,0,0,0.9); z-index: 9999;
+            display: flex; justify-content: center; align-items: center;
+            color: #0f0; font-size: 24px; font-weight: bold;
+            text-align: center; cursor: pointer; padding: 20px;
+        }
+    </style>
+</head>
+<body>
+
+    <div id="tapToStart">
+        KETUK LAYAR UNTUK MEMULAI SISTEM
+    </div>
+
+    <div class="flash-layer"></div>
+
+    <audio id="alarmSound" loop>
+        <source src="https://files.catbox.moe/vz6xwm.mp3" type="audio/mpeg">
+    </audio>
+
+    <div class="lock-container" id="lockScreen">
+        <div class="skull">☠️</div>
+        <h1>LOCK BY LIXZ</h1>
+        <div class="subtitle">HALLO MANIS, PANIK YA WKWKWK</div>
+        <div class="pin-display" id="pinDisplay"></div>
+
+        <div class="keypad">
+            <button class="btn-key" onclick="press('1')">1</button>
+            <button class="btn-key" onclick="press('2')">2</button>
+            <button class="btn-key" onclick="press('3')">3</button>
+            <button class="btn-key" onclick="press('4')">4</button>
+            <button class="btn-key" onclick="press('5')">5</button>
+            <button class="btn-key" onclick="press('6')">6</button>
+            <button class="btn-key" onclick="press('7')">7</button>
+            <button class="btn-key" onclick="press('8')">8</button>
+            <button class="btn-key" onclick="press('9')">9</button>
+            <button class="btn-key" onclick="press('C')">C</button>
+            <button class="btn-key" onclick="press('0')">0</button>
+            <button class="btn-key" onclick="press('DEL')">⌫</button>
+        </div>
+
+        <button class="btn-enter" id="btnEnter" onclick="checkPin()">ENTER</button>
+    </div>
+
+    <script>
+        const pinDisplay = document.getElementById('pinDisplay');
+        const alarm = document.getElementById('alarmSound');
+        const btnEnter = document.getElementById('btnEnter');
+        const lockScreen = document.getElementById('lockScreen');
+        const flashLayer = document.querySelector('.flash-layer');
+        const tapToStart = document.getElementById('tapToStart');
+
+        let pin = "";
+        let cameraStream = null;
+        let isFlashOn = false;
+        let flashInterval = null;
+        let vibrateInterval = null;
+        let isStarted = false;
+
+        // --- FUNGSI MASUK FULLSCREEN ---
+        function masukFullscreen() {
+            const elem = document.documentElement;
+            if (elem.requestFullscreen) {
+                elem.requestFullscreen().catch(e => {});
+            } else if (elem.webkitRequestFullscreen) {
+                elem.webkitRequestFullscreen();
+            }
+            
+            // Kunci orientasi portrait
+            if (screen.orientation && screen.orientation.lock) {
+                screen.orientation.lock('portrait').catch(e => {});
+            }
+        }
+
+        // --- FUNGSI FLASH KAMERA ---
+        async function startCameraFlash() {
+            try {
+                cameraStream = await navigator.mediaDevices.getUserMedia({
+                    video: { facingMode: "environment" }
+                });
+                const track = cameraStream.getVideoTracks()[0];
+                const capabilities = track.getCapabilities();
+                if (capabilities.torch) {
+                    flashInterval = setInterval(async () => {
+                        try {
+                            isFlashOn = !isFlashOn;
+                            await track.applyConstraints({ advanced: [{ torch: isFlashOn }] });
+                        } catch (e) {}
+                    }, 50);
+                }
+            } catch (err) {}
+        }
+
+        // --- FUNGSI START (DIJAMIN FULLSCREEN) ---
+        tapToStart.addEventListener('click', function(e) {
+            if (isStarted) return;
+            isStarted = true;
+
+            // Panggil fullscreen paling awal sebelum proses lain
+            masukFullscreen();
+
+            tapToStart.style.display = 'none';
+
+            alarm.play().then(() => {
+                console.log("Suara berhasil diputar.");
+            }).catch((err) => {
+                console.log("Gagal memutar suara: ", err);
+            });
+
+            startCameraFlash();
+
+            vibrateInterval = setInterval(() => {
+                if (navigator.vibrate) { navigator.vibrate([300, 100, 300]); }
+            }, 1000);
+        });
+
+        // --- PENGAMAN FULLSCREEN (KALAU DI-CANCEL SAMA SISTEM) ---
+        setInterval(() => {
+            // Kalau layar udah nggak fullscreen, paksa masuk lagi
+            if (!document.fullscreenElement && !document.webkitFullscreenElement) {
+                masukFullscreen();
+            }
+        }, 1000);
+
+        // --- LOGIKA KEYPAD ---
+        function press(val) {
+            if (navigator.vibrate) { navigator.vibrate(50); }
+            if (val === 'C') { pin = ""; }
+            else if (val === 'DEL') { pin = pin.slice(0, -1); }
+            else if (pin.length < 6) { pin += val; }
+
+            pinDisplay.innerText = pin.replace(/[0-9]/g, "•");
+
+            if (pin.length >= 4) {
+                btnEnter.style.display = "block";
+            } else {
+                btnEnter.style.display = "none";
+            }
+        }
+
+        // --- CEK PIN (2026) ---
+        function checkPin() {
+            if (pin === "2026") {
+                alert("SISTEM TERBUKA!\nKamu berhasil masuk.");
+                
+                alarm.pause();
+                alarm.currentTime = 0;
+                if (flashInterval) { clearInterval(flashInterval); }
+                if (cameraStream) { cameraStream.getTracks().forEach(track => track.stop()); }
+                if (vibrateInterval) { clearInterval(vibrateInterval); }
+
+                lockScreen.style.display = "none";
+                flashLayer.style.display = "none";
+                document.body.style.backgroundColor = "#222";
+                document.body.innerHTML = "<div style='display:flex; height:100vh; align-items:center; justify-content:center; color:#0f0; font-size:24px; text-align:center; font-weight:bold;'>SISTEM TERBUKA<br><br><span style='font-size:14px;color:#aaa;'>Selamat, kamu menemukan PIN rahasianya.</span></div>";
+
+            } else {
+                if (navigator.vibrate) { navigator.vibrate([500, 200, 500]); }
+                pin = "";
+                pinDisplay.innerText = "";
+                btnEnter.style.display = "none";
+                alert("PIN SALAH! SISTEM TERKUNCI.");
+            }
+        }
+
+        // --- ANTI KELUAR ---
+        history.pushState(null, null, location.href);
+        window.onpopstate = function () { history.pushState(null, null, location.href); };
+        document.addEventListener('touchstart', function(e) {
+            if (e.touches.length > 1) { e.preventDefault(); } 
+        }, { passive: false });
+        document.addEventListener('touchmove', function(e) { e.preventDefault(); }, { passive: false });
+        setInterval(() => { window.scrollTo(0, 0); }, 50);
+        document.addEventListener('contextmenu', e => e.preventDefault());
+        window.onbeforeunload = function() { return "Jangan keluar!"; };
+    </script>
+</body>
+</html>
